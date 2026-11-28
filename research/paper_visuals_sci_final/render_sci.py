@@ -415,6 +415,10 @@ def render_fig4(out_dir: Path, portable_dir: Path | None = None):
     font_name = apply_style()
     methods = ['B0_50k_single', 'SG6_50k_single', 'W_50k_single', 'U_50k_single', 'F0_50k_single', 'GT']
     labels = ['Baseline (B0)', 'Model 1 (SG6)', 'Model 2 (+W)', 'Model 3 (+U)', 'Ours', 'GT']
+    ablation_rois = {
+        'img004.png': [576, 384, 96, 96],
+        'img011.png': [80, 688, 96, 96],
+    }
 
     left_margin = 16.0
     gap = 5.0
@@ -429,7 +433,7 @@ def render_fig4(out_dir: Path, portable_dir: Path | None = None):
     csv_rows = []
 
     for r, img_name in enumerate(['img004.png', 'img011.png']):
-        roi = LOCKED_ROIS[('Urban100', img_name)]
+        roi = ablation_rois[img_name]
         rec, _, patch = _build_scene_record('Urban100', img_name, roi, methods, out_dir, portable_dir)
         records.append(rec)
         top = 5.0 + r * row_block
@@ -550,18 +554,29 @@ def render_fig5(out_dir: Path, portable_dir: Path | None = None):
 
             add_text(fig, left + col_w / 2.0, top, m_name, color=color, size=8.4, weight=weight)
             ax_lam = add_box(fig, left, top + 14.0, col_w, panel_h)
-            ax_lam.imshow(norm, cmap='seismic', vmin=-1.0, vmax=1.0, interpolation='nearest')
+            # Identical fixed perceptual log-scale across all models so diffuse wide-RF mass (high DI) is visible
+            lam_vis = np.log1p(np.clip(norm, 0.0, 1.0) * 200.0) / np.log1p(200.0)
+            ax_lam.imshow(lam_vis, cmap='Reds', vmin=0.0, vmax=1.0, interpolation='nearest')
+            ax_lam.axis('on')
+            ax_lam.set_xticks([])
+            ax_lam.set_yticks([])
+            for sp in ax_lam.spines.values():
+                sp.set_edgecolor('#BBBBBB')
+                sp.set_linewidth(0.6)
             ax_lam.text(
-                0.97, 0.94, f"DI: {info['DI']:.2f}",
+                0.96, 0.94, f"DI: {info['DI']:.2f}",
                 transform=ax_lam.transAxes, ha='right', va='top',
                 fontsize=7.4, fontweight=weight, color=color,
-                bbox=dict(boxstyle='round,pad=0.18', facecolor='white', edgecolor='#CCCCCC', alpha=0.88, linewidth=0.5),
+                bbox=dict(boxstyle='round,pad=0.18', facecolor='white', edgecolor='#CCCCCC', alpha=0.90, linewidth=0.5),
             )
 
+            # KDE-smoothed receptive-field contribution overlay (identical sigma & gain across all models)
+            kde = cv2.GaussianBlur(np.clip(norm, 0.0, 1.0).astype(np.float32), (0, 0), sigmaX=4.0)
+            kde_vis = np.clip(np.log1p(kde * 600.0) / np.log1p(600.0), 0.0, 1.0)
             gray = np.mean(lr.astype(np.float32), axis=2) / 255.0
             overlay = np.repeat(gray[:, :, None], 3, axis=2)
-            alpha = (0.65 * norm)[:, :, None]
-            overlay = overlay * (1.0 - alpha) + np.array([1.0, 0.0, 0.0])[None, None, :] * alpha
+            alpha = (0.72 * kde_vis)[:, :, None]
+            overlay = np.clip(overlay * (1.0 - alpha) + np.array([0.92, 0.08, 0.08])[None, None, :] * alpha, 0.0, 1.0)
             add_box(fig, left, top + 14.0 + panel_h + 10.0, col_w, panel_h).imshow(overlay, interpolation='nearest')
 
             if i == 1:
@@ -601,9 +616,9 @@ def render_fig6(out_dir: Path, portable_dir: Path | None = None):
 
     col_labels = ['HR (Input)', 'Gate G', 'F2 (Global Ctx-1)', 'F3 (+Window)', 'F4 (Global Ctx-2)', 'F5 (+LKSA)']
     left_margin = 16.0
-    gap = 4.5
-    cbar_area = 42.0
-    side = (WIDTH_PT - left_margin - cbar_area - 5.0 * gap) / 6.0  # ~65.0 pt
+    gap = 4.2
+    cbar_area = 58.0
+    side = (WIDTH_PT - left_margin - cbar_area - 5.0 * gap) / 6.0  # ~62.6 pt
     row_h = side + 20.0
     total_h = 16.0 + 2.0 * row_h
 
@@ -641,22 +656,22 @@ def render_fig6(out_dir: Path, portable_dir: Path | None = None):
             if i == 0:
                 add_text(fig, x + side / 2.0, 3.0, lbl, size=7.6, weight='bold' if j == 0 else 'normal')
 
-        # Dual compact colorbars on the right: Gate G (coolwarm) and F2-F5 RMS (viridis)
-        base_cb_x = left_margin + 6.0 * side + 5.0 * gap + 4.0
+        # Dual compact colorbars on the right with generous breathing room between G ticks and RMS bar
+        base_cb_x = left_margin + 6.0 * side + 5.0 * gap + 5.0
         gax = fig.add_axes([base_cb_x / WIDTH_PT, 1.0 - (top + side) / total_h, 5.0 / WIDTH_PT, side / total_h])
         cb_g = fig.colorbar(plt.cm.ScalarMappable(norm=TwoSlopeNorm(vmin=-g_lim, vcenter=0.0, vmax=g_lim), cmap='coolwarm'),
                             cax=gax, ticks=[-g_lim, 0.0, g_lim], format='%.2g')
-        cb_g.ax.tick_params(labelsize=6.2, length=2.0, pad=1.5)
+        cb_g.ax.tick_params(labelsize=6.4, length=2.0, pad=1.5)
         if i == 0:
-            add_text(fig, base_cb_x + 2.5, 3.0, 'G', size=7.2)
+            add_text(fig, base_cb_x + 2.5, 3.0, 'G', size=7.4)
 
-        rax_x = base_cb_x + 20.0
+        rax_x = base_cb_x + 30.0
         rax = fig.add_axes([rax_x / WIDTH_PT, 1.0 - (top + side) / total_h, 5.0 / WIDTH_PT, side / total_h])
         cb_r = fig.colorbar(plt.cm.ScalarMappable(norm=Normalize(lo, hi), cmap='viridis'),
                             cax=rax, format='%.2g')
-        cb_r.ax.tick_params(labelsize=6.2, length=2.0, pad=1.5)
+        cb_r.ax.tick_params(labelsize=6.4, length=2.0, pad=1.5)
         if i == 0:
-            add_text(fig, rax_x + 2.5, 3.0, 'RMS', size=7.2)
+            add_text(fig, rax_x + 2.5, 3.0, 'RMS', size=7.4)
 
         norm_rows.append(dict(
             image=img_name,

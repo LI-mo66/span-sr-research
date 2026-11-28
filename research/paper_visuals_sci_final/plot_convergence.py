@@ -146,12 +146,28 @@ def render_convergence(series, out_dir: Path):
         facecolor='white',
         edgecolor='#CCCCCC',
         framealpha=0.94,
-        fontsize=9.2,
+        fontsize=9.0,
         handlelength=2.2,
-        borderpad=0.5,
-        labelspacing=0.35,
+        borderpad=0.45,
+        labelspacing=0.32,
     )
     leg.get_frame().set_linewidth(0.7)
+
+    # Zoomed inset for late-stage convergence (30K-50K) in the open center-bottom area
+    axins = ax.inset_axes([0.30, 0.14, 0.36, 0.44])
+    for key, label, color, lw, z in CURVE_SPEC:
+        y = np.array([row['metrics']['DIV2K_valid']['psnr'] for row in series[key]], dtype=np.float64)
+        axins.plot(x_k, y, color=color, linewidth=lw * 0.9, linestyle='-', zorder=z)
+    axins.set_xlim(30, 50)
+    axins.set_ylim(29.95, 30.36)
+    axins.set_xticks([30, 35, 40, 45, 50])
+    axins.set_yticks([30.0, 30.1, 30.2, 30.3])
+    axins.tick_params(axis='both', labelsize=7.5, direction='in', length=2.5, width=0.6)
+    axins.grid(True, linestyle='--', linewidth=0.5, color='#CCCCCC', alpha=0.65)
+    for sp in axins.spines.values():
+        sp.set_edgecolor('#666666')
+        sp.set_linewidth(0.75)
+    ax.indicate_inset_zoom(axins, edgecolor='#666666', linestyle='--', linewidth=0.75, alpha=0.8)
 
     fig.tight_layout(pad=0.6)
     fig_dir = out_dir / 'figures_paper_ready'
