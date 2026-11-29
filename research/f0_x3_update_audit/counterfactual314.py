@@ -1,14 +1,38 @@
-"""Three43-update counterfactuals from the exact same saved313957 state; no long training."""
+"""Same-state short counterfactuals: legacy313957 or verified healthy313K; no long training."""
 import argparse
 import copy
 import hashlib
 import json
 import random
+import struct
 import subprocess
 import sys
 from pathlib import Path
 
 PIN='6e71b81cdcb53479233b674d35132f7233f96e64'
+
+
+def sampling_oracle(train, python_state, updates):
+    """Predict the historical sample/augmentation stream without GPU work or global RNG changes."""
+    sizes={}
+    for hr,lr in train:
+        with lr.open('rb') as stream:header=stream.read(24)
+        assert header[:8]==b'\x89PNG\r\n\x1a\n'
+        w,h=struct.unpack('>II',header[16:24]);assert min(h,w)>=64
+        sizes[str(lr)]=(h,w)
+    rng=random.Random();rng.setstate(python_state)
+    digest=hashlib.sha256()
+    for _ in range(updates):
+        rows=[]
+        for _ in range(64):
+            hr,lr=rng.choice(train);h,w=sizes[str(lr)]
+            draws=[]
+            for maximum in (h-64,w-64):
+                draws.append(dict(op='randint',a=0,b=maximum,value=rng.randint(0,maximum)))
+            for _ in range(3):draws.append(dict(op='random',value=rng.random()))
+            rows.append(dict(hr=str(hr),lr=str(lr),draws=draws))
+        digest.update(json.dumps(rows,sort_keys=True).encode())
+    return digest.hexdigest(),rng.getstate()
 
 
 def image_gradients(model, capture):
@@ -44,6 +68,7 @@ def main():
     p.add_argument('--project',type=Path,required=True)
     p.add_argument('--previous',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--from313k',action='store_true',help='Use verified healthy313K and reuse prior exact native reference')
     args=p.parse_args()
     project,previous,out=args.project.resolve(),args.previous.resolve(),args.output.resolve()
     assert out.is_relative_to(Path('/home/featurize/work').resolve()) and not out.exists()
@@ -73,10 +98,21 @@ def main():
         capture_path=previous/'first-gradient.pt'
         input_hash=a.trainer.digest(capture_path)
         capture=torch.load(capture_path,map_location='cpu',weights_only=False)
-        seed=capture['previous']['before']
-        assert seed['update']==313957 and seed['scheduler']['last_epoch']==313957
         run=project/'runs/F0-X3-FRONTCAP5E4-S10-V1'
+        if args.from313k:
+            seed_path=run/'epoch00313_u313000.pt'
+            assert a.trainer.digest(seed_path)=='4caae62a7c0415e232f66e711fc635e1ba5f06221c505ee82a6fd31b34251636'
+            seed=torch.load(seed_path,map_location='cpu',weights_only=False)
+            assert seed['format']=='F0-X3-frontcap-candidate-v1'
+            start_update=313000
+        else:
+            seed=capture['previous']['before'];start_update=313957
+        assert seed['update']==start_update and seed['scheduler']['last_epoch']==start_update
+        assert seed['scheduler']['base_lrs']==[2e-4] and seed['scheduler']['_last_lr']==[1e-4]
+        assert [g['lr'] for g in seed['optimizer']['param_groups']]==[1e-4]
         protocol=json.loads((run/'protocol.json').read_text())
+        if args.from313k:
+            assert seed['fingerprint']==hashlib.sha256(json.dumps(protocol,sort_keys=True).encode()).hexdigest()
         for rel,sha in protocol['code_hashes'].items():assert a.trainer.digest(project/rel)==sha,rel
         cfg=protocol['original_cfg']
         data={name:[(Path(r['hr']),Path(r['lr'])) for r in rows] for name,rows in protocol['data'].items()}
@@ -87,7 +123,7 @@ def main():
         assert cache.is_dir(),'Verified replay cache missing; do not silently replace the data path'
         a.enable_cache({'train':protocol['data']['train']},cache)
         history=load_history(run/'steps.jsonl')
-        assert all(u in history for u in range(313958,314001))
+        assert all(u in history for u in range(start_update+1,314001))
         target_path=run/'epoch00314_u314000.pt'
         assert a.trainer.digest(target_path)=='a01f868ab308433e1936d1485ff6a56fc686b113ac7569185618da9630aaf983'
         target=torch.load(target_path,map_location='cpu',weights_only=False)
@@ -104,7 +140,8 @@ def main():
         restore()
         start_folder=out/'same-start';start_folder.mkdir()
         validation={n:pairs for n,pairs in data.items() if n!='train'}
-        start_scores=a.trainer.evaluate(model,validation,metrics,cfg,start_folder,313,313957)
+        start_scores=(copy.deepcopy(seed['epoch_record']['metrics']) if args.from313k else
+                      a.trainer.evaluate(model,validation,metrics,cfg,start_folder,313,313957))
         healthy=None
         # Find313K explicitly; do not rely on the position of mutable history rows.
         for line in (run/'epochs.jsonl').read_text().splitlines():
@@ -113,7 +150,8 @@ def main():
                 if row['update']==313000:healthy=row;break
         assert healthy is not None and healthy['update']==313000
         start_delta={n:start_scores[n]['psnr']-healthy['metrics'][n]['psnr'] for n in start_scores}
-        a.write_json(out/'start-scores.json',dict(update=313957,metrics=start_scores,delta_psnr_vs313k=start_delta))
+        a.write_json(out/'start-scores.json',dict(update=start_update,metrics=start_scores,delta_psnr_vs313k=start_delta,
+            source='Verified313K checkpoint metrics; prior GPU job reproduced PNG DIV/Manga plain+x8' if args.from313k else 'Fresh same-start evaluation'))
         if any(v<-.20 for v in start_delta.values()):
             report.update(status='START_ALREADY_DEGRADED_USE_EARLIER_CHECKPOINT',start_delta=start_delta)
             return
@@ -123,22 +161,29 @@ def main():
         print('FIRST_WARNING_GRADIENT_IMAGES',json.dumps(sorted(attribution['images'],
             key=lambda r:r['projection_on_total_gradient'],reverse=True)[:5]),flush=True)
         print('Gradient attribution sum/actual preclip:',attribution['sum_projection'],attribution['total_preclip_norm'],flush=True)
-        plans=[('reference_front5e4',.0005,('conv_1','block_1')),
-               ('front1e4',.0001,('conv_1','block_1')),
+        plans=[('front1e4',.0001,('conv_1','block_1')),
                ('front_mid5e4',.0005,('conv_1','block_1','block_2','block_3'))]
+        if not args.from313k:plans.insert(0,('reference_front5e4',.0005,('conv_1','block_1')))
         results={}
-        a.write_json(out/'protocol.json',dict(start=313957,stop=314000,updates_per_case=43,
-            source_capture_sha256=input_hash,training_pin=PIN,lr=1e-4,global_gradient_clip=.1,
-            adam_reset=False,plans=plans,architecture_changed=False,
-            scope='Two mechanistic counterfactuals, not an optimal-rho search. No automatic winner or long training.'))
         reference_stream=None
+        if args.from313k:
+            reference_stream,end_state=sampling_oracle(data['train'],seed['rng']['python'],1000)
+            equal(end_state,target['rng']['python'])
+            print('PASS CPU sampling oracle ending state matches historical314K; native1000-update reference reused',flush=True)
+        a.write_json(out/'protocol.json',dict(start=start_update,stop=314000,updates_per_case=314000-start_update,
+            source_capture_sha256=input_hash,training_pin=PIN,lr=1e-4,global_gradient_clip=.1,
+            source_checkpoint_sha256=(a.trainer.digest(seed_path) if args.from313k else None),
+            adam_reset=False,plans=plans,architecture_changed=False,
+            native_reference_replayed_this_job=not args.from313k,previous_exact_reference=str(previous),
+            expected_sample_stream_sha256=reference_stream,
+            scope='Two mechanistic counterfactuals, not an optimal-rho search. No automatic winner or long training.'))
         for label,rho,groups in plans:
             restore()
             folder=out/label;folder.mkdir()
             batch_stream=hashlib.sha256()
             rows=[];failure=None
             with (folder/'steps.jsonl').open('w',buffering=1) as stream:
-                for update in range(313958,314001):
+                for update in range(start_update+1,314001):
                     before=a.snapshot(model,optimizer,scheduler,update-1,a.rng())
                     trace_rows=[]
                     def draw():
@@ -149,7 +194,13 @@ def main():
                                 samples.append(a.trainer.sample(pair,192,trace))
                                 trace_rows.append(dict(hr=str(pair[0]),lr=str(pair[1]),draws=trace.draws))
                             yield tuple(torch.stack([s[k] for s in samples]).cuda() for k in (0,1))
-                    value=a.step(model,optimizer,scheduler,draw())
+                    try:
+                        value=a.step(model,optimizer,scheduler,draw())
+                    except Exception:
+                        a.trainer.atomic_save(dict(before=before,
+                            after=a.snapshot(model,optimizer,scheduler,scheduler.last_epoch,a.rng()),
+                            attempted_update=update,samples=trace_rows,diagnostic_only=True),folder/'failure.pt')
+                        raise
                     batch_stream.update(json.dumps(trace_rows,sort_keys=True).encode())
                     if value.get('original_loss_guard'):
                         failure=dict(update=update,values=value);break
@@ -160,7 +211,7 @@ def main():
                     row=dict(update=update,mean_l1=value['mean_l1'],micro_losses=value['micro_losses'],
                         preclip=value['gradient_norm_before_clip'],postclip=value['gradient_norm_after_clip'],caps=caps)
                     stream.write(json.dumps(row,allow_nan=False)+'\n');rows.append(row)
-                    if update%10==0 or update==314000:print('CASE',label,update,'L1',row['mean_l1'],'preclip',row['preclip'],flush=True)
+                    if update%(100 if args.from313k else 10)==0 or update==314000:print('CASE',label,update,'L1',row['mean_l1'],'preclip',row['preclip'],flush=True)
             if label=='reference_front5e4':assert failure is None,('Reference did not reproduce',failure)
             if failure is None:
                 if label=='reference_front5e4':
@@ -170,21 +221,28 @@ def main():
                     equal(a.rng(),target['rng'])
                     reference_stream=batch_stream.hexdigest()
                     print('PASS reference final weights/Adam/scheduler/RNG exact',flush=True)
-                else:assert batch_stream.hexdigest()==reference_stream,'Sample stream mismatch'
+                else:
+                    assert batch_stream.hexdigest()==reference_stream,'Sample stream mismatch'
+                    equal(a.rng(),target['rng'])
                 a.trainer.atomic_save(a.snapshot(model,optimizer,scheduler,314000,a.rng()),folder/'diagnostic-end.pt')
                 scores=a.trainer.evaluate(model,validation,metrics,cfg,folder,314,314000)
                 delta={n:scores[n]['psnr']-start_scores[n]['psnr'] for n in scores}
             else:scores=None;delta=None
             result=dict(completed_updates=len(rows),failure=failure,metrics=scores,delta_psnr_vs_same_start=delta,
+                delta_psnr_vs_native314k=({n:scores[n]['psnr']-target['epoch_record']['metrics'][n]['psnr'] for n in scores} if scores else None),
                 sample_stream_sha256=batch_stream.hexdigest(),maximum_preclip=max((r['preclip'] for r in rows),default=None),
                 maximum_mean_l1=max((r['mean_l1'] for r in rows),default=None))
             results[label]=result
-            a.write_json(out/'comparison.json',dict(start=start_scores,start_delta_vs313k=start_delta,results=results))
+            a.write_json(out/'comparison.json',dict(start=start_scores,start_update=start_update,
+                native314k=target['epoch_record']['metrics'],start_delta_vs313k=start_delta,results=results))
             print('CASE_FINISHED',label,json.dumps(result),flush=True)
         assert a.trainer.digest(capture_path)==input_hash
+        if args.from313k:
+            assert a.trainer.digest(seed_path)=='4caae62a7c0415e232f66e711fc635e1ba5f06221c505ee82a6fd31b34251636'
         assert a.trainer.digest(target_path)=='a01f868ab308433e1936d1485ff6a56fc686b113ac7569185618da9630aaf983'
         report.update(status='COUNTERFACTUALS_COMPLETE_REVIEW_REQUIRED',source_unchanged=True,
-                      reference_exact=True,results=results)
+                      start_update=start_update,reference_exact=True,native_reference_replayed_this_job=not args.from313k,
+                      results=results)
     except Exception as error:
         report.update(status='FAILED_REVIEW_REQUIRED',error=repr(error));raise
     finally:
