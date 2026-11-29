@@ -102,6 +102,10 @@ def main():
         status(stage/'status.txt',phase)
         verified=audit_run(t,run,320000)
         assert verified['status']=='COMPLETE_320K_REVIEW_REQUIRED_NO_SHUTDOWN' and verified['stop_reason'] is None
+        for name in ('report.json','protocol.json','verification-320000.json'):
+            write(stage/('source320-'+name),read(run/name))
+        write(stage/'source320-file-prefixes.json',{name:dict(bytes=(run/name).stat().st_size,sha256=digest)
+            for name,digest in read(run/'verification-320000.json')['file_sha256'].items()})
         protocol=read(run/'protocol.json')
         assert protocol['rho']==.0001 and protocol['groups']==['conv_1','block_1']
         assert protocol['gradient_clip']==.1 and protocol['optimizer_reset'] is False
