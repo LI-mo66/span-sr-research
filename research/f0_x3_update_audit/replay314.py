@@ -70,6 +70,7 @@ def main():
     assert out.is_relative_to(Path('/home/featurize/work').resolve())
     assert not out.exists(), 'Diagnostic output must be new'
     out.mkdir(parents=True)
+    (out/'replay314-source.py').write_bytes(Path(__file__).read_bytes())
     status = 'INITIALIZING'
     last = 313000
     report = dict(status=status, start=313000, maximum_stop=314000,
@@ -160,7 +161,8 @@ def main():
         fixed_samples = [a.trainer.sample(private.choice(data['train']), 192, private) for _ in range(4)]
         fixed = tuple(torch.stack([s[k] for s in fixed_samples]).cuda() for k in (0, 1))
         a.restore(states[0]['rng'])
-        a.write_json(out/'protocol.json', dict(training_pin=PIN, source_sha256=START_SHA,
+        a.write_json(out/'protocol.json', dict(training_pin=PIN,
+                     diagnostic_source_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), source_sha256=START_SHA,
                      target_sha256=END_SHA, fingerprint=fingerprint, start=313000, stop=314000,
                      lr=1e-4, clip=.1, rho=.0005, cache=str(args.cache), no_parameter_intervention=True,
                      observation='All proposed/applied updates; per-image actual losses; first-gradient warning and peak-gradient snapshots.'))
