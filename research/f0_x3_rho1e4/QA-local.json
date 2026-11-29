@@ -1,0 +1,16 @@
+{
+  "status": "PASS",
+  "device": "cuda",
+  "torch": "2.9.1+cu128",
+  "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "checks": [
+    "Actual F0 rho1e-4 active projection",
+    "Untouched groups/Adam moments unchanged",
+    "Trainable weights invariant under inference cache refresh",
+    "Formal checkpoint format validation",
+    "Disk2+2 resume equals direct4: full model/Adam/scheduler/RNG",
+    "Committed journal/partial tail/gap handling",
+    "Actual Adam/MultiStep400K boundary"
+  ],
+  "scope": "Synthetic engineering checks only; real diagnostic state/data/metrics checked on server before training."
+}
