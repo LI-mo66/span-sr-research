@@ -20,6 +20,21 @@ command -v nvidia-smi >/dev/null
 [[ ! -e "$project" ]] || { echo "PROJECT_ALREADY_EXISTS: $project; inspect rather than overwrite"; exit 1; }
 [[ $(git -C "$source_project" rev-parse HEAD) == 6e71b81cdcb53479233b674d35132f7233f96e64 ]]
 [[ -z $(git -C "$source_project" status --porcelain) ]]
+CUDA_VISIBLE_DEVICES="" "$python_bin" - "$source_project" <<'PY'
+import json,sys
+from pathlib import Path
+source=Path(sys.argv[1])
+protocol=json.loads((source/'runs/F0-X3-FRONTCAP5E4-S10-V1/protocol.json').read_text())
+missing=[]
+for name,rows in protocol['data'].items():
+    for side in ('hr','lr'):
+        absent=[r[side] for r in rows if not Path(r[side]).is_file()]
+        print(f'ORIGINAL_PATHS {name} {side}: missing={len(absent)}/{len(rows)}',file=sys.stderr)
+        missing.extend(absent)
+if missing:
+    print('\n'.join(missing[:20]),file=sys.stderr)
+    raise SystemExit('DATA_NOT_READY: no worktree/GPU task submitted; restore originals before launch')
+PY
 pointer="$source_project/logs/x3-counter313-current-path.txt"
 test -f "$pointer"
 diagnostic=$(cat "$pointer")
