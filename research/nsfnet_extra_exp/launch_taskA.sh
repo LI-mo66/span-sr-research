@@ -42,9 +42,9 @@ step() {
 }
 
 step a1-pre           interface_scale_diag_pre.csv  run_taskA1_diag.py --stage pre
-step a2-full-nsfnet   train_logs/full_nsfnet_summary.json    run_taskA2_ablation.py --variant full_nsfnet --total-updates 50000 --val-every 1000 --num-workers 4
-step a2-wo-fourier-l1 train_logs/wo_fourier_l1_summary.json  run_taskA2_ablation.py --variant wo_fourier_l1 --total-updates 50000 --val-every 1000 --num-workers 4
-step a2-wo-rms-scale  train_logs/wo_rms_scale_summary.json   run_taskA2_ablation.py --variant wo_rms_scale --total-updates 50000 --val-every 1000 --num-workers 4
+step a2-full-nsfnet   train_logs/full_nsfnet_summary.json    run_taskA2_ablation.py --variant full_nsfnet --total-updates 50000 --val-every 1000 --num-workers 8
+step a2-wo-fourier-l1 train_logs/wo_fourier_l1_summary.json  run_taskA2_ablation.py --variant wo_fourier_l1 --total-updates 50000 --val-every 1000 --num-workers 8
+step a2-wo-rms-scale  train_logs/wo_rms_scale_summary.json   run_taskA2_ablation.py --variant wo_rms_scale --total-updates 50000 --val-every 1000 --num-workers 8
 step a2-summarize     interface_ablation_50k.csv    run_taskA2_ablation.py --summarize
 step a1-full          interface_scale_diag.csv      run_taskA1_diag.py --stage full
 

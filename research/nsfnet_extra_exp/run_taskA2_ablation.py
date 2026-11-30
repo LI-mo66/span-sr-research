@@ -11,6 +11,8 @@ Protocol (identical to historical 50K ablations):
 import argparse
 from collections import deque
 import csv
+import functools
+import hashlib
 import json
 import math
 import os
@@ -76,6 +78,46 @@ def discover_df2k_and_benchmarks():
     return train_pairs, div2k_valid, benchmarks
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open('rb') as f:
+        for block in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(block)
+    return h.hexdigest()
+
+
+def build_mmap_pairs(pairs_list, cache_root: Path, map_file: Path):
+    """Map (hr_png, lr_png) -> existing pre-decoded <sha256>.npy in PROJECT/datasets/image_cache for 10x faster reads."""
+    if not cache_root.is_dir():
+        return [(str(hp), str(lp), False) for hp, lp in pairs_list]
+    if map_file.is_file():
+        cached = json.loads(map_file.read_text(encoding='utf-8'))
+        if len(cached) == len(pairs_list):
+            hits = sum(1 for r in cached if r[2])
+            print(f'A2_MMAP_CACHE loaded from {map_file}: {hits}/{len(cached)} pairs hit npy_mmap', flush=True)
+            return cached
+    t0 = time.monotonic()
+    mapped = []
+    hits = 0
+    for hp, lp in pairs_list:
+        h_npy = cache_root / (_sha256_file(hp) + '.npy')
+        l_npy = cache_root / (_sha256_file(lp) + '.npy')
+        if h_npy.is_file() and l_npy.is_file():
+            mapped.append((str(h_npy), str(l_npy), True))
+            hits += 1
+        else:
+            mapped.append((str(hp), str(lp), False))
+    map_file.parent.mkdir(parents=True, exist_ok=True)
+    map_file.write_text(json.dumps(mapped), encoding='utf-8')
+    print(f'A2_MMAP_CACHE indexed {hits}/{len(mapped)} pairs in {time.monotonic()-t0:.1f}s', flush=True)
+    return mapped
+
+
+@functools.lru_cache(maxsize=512)
+def _load_npy_mmap(path_str: str):
+    return np.load(path_str, mmap_mode='r', allow_pickle=False)
+
+
 def read_bgr(path: Path) -> np.ndarray:
     img = cv2.imread(str(path), cv2.IMREAD_COLOR)
     if img is None:
@@ -94,8 +136,8 @@ def aligned_bgr(hp: Path, lp: Path):
 
 
 class DF2KPatchDataset(torch.utils.data.Dataset):
-    def __init__(self, pairs_list, hr_patch: int = 256, epoch_len: int = 64000):
-        self.pairs = pairs_list
+    def __init__(self, mmap_pairs, hr_patch: int = 256, epoch_len: int = 64000):
+        self.pairs = mmap_pairs
         self.hr_patch = hr_patch
         self.lr_patch = hr_patch // 4
         self.epoch_len = epoch_len
@@ -104,13 +146,17 @@ class DF2KPatchDataset(torch.utils.data.Dataset):
         return self.epoch_len
 
     def __getitem__(self, idx):
-        hp, lp = self.pairs[random.randrange(len(self.pairs))]
-        hr, lr = aligned_bgr(hp, lp)
+        hp, lp, is_npy = self.pairs[random.randrange(len(self.pairs))]
+        if is_npy:
+            hr = _load_npy_mmap(hp)
+            lr = _load_npy_mmap(lp)
+        else:
+            hr, lr = aligned_bgr(Path(hp), Path(lp))
         n = self.lr_patch
         y = random.randint(0, lr.shape[0] - n)
         x = random.randint(0, lr.shape[1] - n)
-        lr_c = lr[y:y + n, x:x + n]
-        hr_c = hr[y * 4:y * 4 + self.hr_patch, x * 4:x * 4 + self.hr_patch]
+        lr_c = np.array(lr[y:y + n, x:x + n], copy=True)
+        hr_c = np.array(hr[y * 4:y * 4 + self.hr_patch, x * 4:x * 4 + self.hr_patch], copy=True)
         if random.random() < 0.5:
             lr_c, hr_c = lr_c[:, ::-1], hr_c[:, ::-1]
         if random.random() < 0.5:
@@ -220,20 +266,25 @@ def train_variant(variant: str, total_updates: int, val_every: int, num_workers:
                         curves.append(r)
         print(f'A2_RESUME {variant} from update={start_update} best_div2k={best_div2k:.4f}@{best_update}', flush=True)
 
-    accum = int(cfg['effective_batch']) // int(cfg['micro_batch'])
-    micro_bs = int(cfg['micro_batch'])
+    # Use micro_batch=32 x accum=2 (= exact effective_batch=64) to halve kernel launches on RTX 4090
+    micro_bs = 32 if int(cfg['effective_batch']) % 32 == 0 else int(cfg['micro_batch'])
+    accum = int(cfg['effective_batch']) // micro_bs
     cv2.setNumThreads(1)
     torch.set_num_threads(4)
+
+    cache_root = PROJECT / 'datasets/image_cache'
+    mmap_pairs = build_mmap_pairs(train_pairs, cache_root, out_dir / 'df2k_mmap_map.json')
 
     def _seed_worker(wid):
         s = seed + wid + start_update
         random.seed(s)
         np.random.seed(s % (2 ** 32 - 1))
 
-    ds = DF2KPatchDataset(train_pairs, hr_patch=int(cfg['hr_patch']), epoch_len=max(total_updates * int(cfg['effective_batch']), 100000))
+    ds = DF2KPatchDataset(mmap_pairs, hr_patch=int(cfg['hr_patch']), epoch_len=max(total_updates * int(cfg['effective_batch']), 100000))
     loader = torch.utils.data.DataLoader(
         ds, batch_size=micro_bs, shuffle=False, num_workers=num_workers,
-        pin_memory=True, persistent_workers=(num_workers > 0), worker_init_fn=_seed_worker,
+        pin_memory=True, persistent_workers=(num_workers > 0), prefetch_factor=(4 if num_workers > 0 else None),
+        worker_init_fn=_seed_worker,
     )
     data_iter = iter(loader)
 
