@@ -83,3 +83,15 @@ finite-gradient warning still clipped/projected, rejection of nonfinite,
 postclip/cap/probe damage,400K LR metadata and final artifact integrity.
 Server360K promotion and long continuation remain pending. Do not extrapolate
 local tests or the380-step diagnostic into guaranteed future PSNR/stability.
+
+2026-12-01: collect400_cpu.py provides read-only post-release collection.
+It repeats the native CPU artifact audit, checks actual400K used/after LR,
+four-microbatch and cap bounds, warning consistency, same-weight selection
+including the archived parent best, four10K windows, per1K x8 scores and
+informational original-data/cache availability. It does not decode images,
+use GPU, train, release or edit existing artifacts. Missing ephemeral datasets
+do not invalidate persistent result collection. Numerical/metric results and
+any decision to continue remain pending the user's actual server output.
+CPU fixtures cover40000 updates, LR boundary and warning/cap aggregation,
+gap/bad-LR/bad-cap rejection, complete metric groups, earliest DIV tie and
+same-weight selection despite contradictory individual-test peaks.
