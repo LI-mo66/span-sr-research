@@ -30,12 +30,15 @@ step() {
     stage=$1
     local marker=$2
     shift 2
-    printf '%s\n' "$stage" > "$TASKA_DIR/status.txt"
+    printf '%s\n' "$stage" > "$TASKA_DIR/status.txt" || true
     if [[ -s "$TASKA_DIR/$marker" ]]; then
         echo "[$CUR_STEP/$TOTAL_STEPS] SKIP_COMPLETED $stage"
     else
         echo "[$CUR_STEP/$TOTAL_STEPS] START $stage ($(date '+%H:%M:%S'))"
-        "$PYTHON_BIN" -u "$@" 2>&1 | tee "$TASKA_DIR/$stage.log"
+        local local_log="/tmp/nsfnet_taskA_${stage}.log"
+        # Write stage log to local /tmp to avoid network-filesystem (JuiceFS/NFS) tee I/O glitches
+        "$PYTHON_BIN" -u "$@" 2>&1 | tee "$local_log"
+        cp -f "$local_log" "$TASKA_DIR/$stage.log" 2>/dev/null || true
         test -s "$TASKA_DIR/$marker"
         echo "[$CUR_STEP/$TOTAL_STEPS] PASS $stage ($(date '+%H:%M:%S'))"
     fi
