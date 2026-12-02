@@ -17,7 +17,7 @@ def rejected(fn):
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp); run=root/'run'; run.mkdir()
-        for target in (400000,500000,600000,1000000):
+        for target in (400000,500000,550000,600000,1000000):
             report=dict(status=w.expected_status(target),update=target,stop_reason=None,source_unchanged=True,
                 architecture_changed=False,optimizer_reset=False,final_audit=dict(update=target,
                     step_count=target-360000,evaluation_count=(target-360000)//1000+1,lr=[w.expected_lr(target)]))
@@ -42,7 +42,7 @@ def main():
         assert w.read(log)['status']=='RELEASE_COMMAND_FAILED'
         assert w.matches(['python','/tmp/guarded360.py','--output',str(run.resolve())],run.resolve())
         assert not w.matches(['python','watch_functional_release.py','--output',str(run.resolve())],run.resolve())
-    print('PASS target-stage watcher CPU fixtures:400K/500K/600K/1M expected state/LR; reject wrong stage/count/LR/anomaly; intent before mocked API; failed API logged; process match. No real release/GPU.',flush=True)
+    print('PASS target-stage watcher CPU fixtures:400K/500K/550K/600K/1M expected state/LR; reject wrong stage/count/LR/anomaly; intent before mocked API; failed API logged; process match. No real release/GPU.',flush=True)
 
 
 if __name__=='__main__': main()
