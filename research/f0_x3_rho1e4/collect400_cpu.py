@@ -47,10 +47,16 @@ def finite(value):
 
 
 def step_summary(path, expected_lr, start=360000, end=400000):
+    return summarize_step_records(rows(path),expected_lr,start,end)
+
+
+def summarize_step_records(records, expected_lr, start, end):
     used=Counter(); after=Counter(); bins=defaultdict(lambda:dict(count=0,loss_sum=0.,clipped=0,warnings=0,max_loss=(0.,0),max_grad=(0.,0)))
     caps={n:dict(count=0,active=0,scale_sum=0.,min_scale=1.) for n in ('conv_1','block_1')}
     warnings=[]; worst=[]; boundaries={}; expected=start+1; postmax=0.
-    for row in rows(path):
+    boundary_updates={start+1,end}
+    for milestone in (200000,400000,600000,800000): boundary_updates.update((milestone-1,milestone,milestone+1))
+    for row in records:
         u=row['update']; assert u==expected and finite(row),(expected,u); expected+=1
         assert row['lr_used']==[expected_lr(u-1)] and row['lr_after']==[expected_lr(u)]
         assert len(row['micro_losses'])==4 and max(row['micro_losses'])<=1.
@@ -59,7 +65,7 @@ def step_summary(path, expected_lr, start=360000, end=400000):
         assert row['preclip_warning']==(pre>1.) and row['clip_applied']==(pre>.1)
         if row['preclip_warning']: warnings.append(u)
         used[str(row['lr_used'])]+=1; after[str(row['lr_after'])]+=1
-        if u in (start+1,399999,400000): boundaries[u]={k:row[k] for k in ('lr_used','lr_after','mean_l1')}
+        if u in boundary_updates: boundaries[u]={k:row[k] for k in ('lr_used','lr_after','mean_l1')}
         postmax=max(postmax,row['gradient_norm_after_clip'])
         b=bins[(u-1)//1000*1000+1]; b['count']+=1; b['loss_sum']+=row['mean_l1']
         b['clipped']+=int(row['clip_applied']); b['warnings']+=int(row['preclip_warning'])
